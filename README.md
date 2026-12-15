@@ -4,8 +4,6 @@
 
 Claude no longer shows the 5-hour usage bar in its usage panel. git-band puts it back, right where you type, together with the things you check before every message: which branch you are on, whether anything is unpushed, how full the context is and whether the prompt cache is still warm.
 
-![git-band above the Claude Code prompt](docs/band.png)
-
 ```
 ⎇ main ✓ · ↻ 5m                     💤 3d · cache 42m · ctx 31% 5h 12% ↺16:40 · 7d 21%
 ⎇ feature ↑1 · ↓3 from main · ●2 · ⚠ ↑1 ●4 · 📦1 · ↻ 2h       cache 0m $$ · ctx 64% 5h 81% ↺14:05 · 7d 40%
