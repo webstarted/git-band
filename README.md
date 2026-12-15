@@ -9,7 +9,7 @@ Claude no longer shows the 5-hour usage bar in its usage panel. git-band puts it
 ⎇ feature ↑1 · ↓3 from main · ●2 · ⚠ ↑1 ●4 · 📦1 · ↻ 2h       cache 0m $$ · ctx 64% 5h 81% ↺14:05 · 7d 40%
 ```
 
-It reads plan usage from the same figures Claude Code's own `/usage` uses, which arrive with every response: **no API calls, no credentials, no tokens spent.** It works in the terminal and in the Claude desktop app (Code tab).
+It reads plan usage from the rate-limit figures Claude Code receives with every response: **the band makes no model calls of its own, needs no credentials and spends no tokens.** It works in the terminal and in the Claude desktop app (Code tab).
 
 ## What each sign means
 
@@ -26,21 +26,22 @@ On the left, the git state of the session's repo:
 | `⚠ ↑N ●M` (red) | outside this branch: N unpushed commits on other local branches, M uncommitted files in other worktrees. Hover (or click) for which |
 | `📦N` | stash entries (shared by all worktrees, never pushed); red if the oldest is over a day old |
 | `↻ 5m` | time since the last `git fetch` (`↻ failed` in red if it failed) |
+| `?` | git could not read how far ahead or behind the branch is; no buttons until it can |
 | `no git` · `no remote` · `no upstream` · `↑N no upstream` | what it says; the last one is red because those commits are on no remote |
-| `⬇ Pull` | on `main`/`master`, behind and with nothing of your own: `git merge --ff-only` |
-| `⬆ Push` | commits to push and nothing to pull. Two clicks (the first turns it into `⬆ push N?` for 8 s). Without an upstream it runs `git push -u origin HEAD`. Diverged branches get no button: that is a rebase, a job for Claude |
+| `⬇ Pull` | on `main`/`master`, behind and with nothing of your own: `git merge --ff-only` to the upstream commit the band showed |
+| `⬆ Push` | commits to push and nothing to pull. Two clicks (the first turns it into `⬆ push N?` for 8 s). It pushes only this branch, at the commit the band showed, never forced, without tags or submodules; without an upstream it runs `git push -u <remote> <branch>`. If the repo changed in between, it does nothing. Diverged branches get no button: that is a rebase, a job for Claude |
 
 On the right, the session:
 
 | Sign | Meaning |
 |---|---|
 | `💤 3d` | time since the last message of this chat, shown when it was over an hour ago (opening an old chat, you know at a glance whether it is from today or from last month). Hover for the date |
-| `cache 42m` | minutes until the prompt cache expires. `⏳` in its last sixth. Once expired, `cache 0m $` / `$$` / `$$$` tells you how expensive the next message will be, because it re-sends the whole context (`$$` and up in red). Hover for the exact time |
+| `cache 42m` | estimated minutes until the prompt cache expires. `⏳` in its last sixth. Once expired, `cache 0m $` / `$$` / `$$$` tells you how expensive the next message will be, because it re-sends the whole context (`$$` and up in red). Hover for the exact time |
 | `ctx 31%` | context used (yellow from 70 %, red from 85 %) |
 | `5h 12% ↺16:40` | **plan usage, 5-hour window**, and the time it resets (yellow from 70 %, red from 90 %) |
 | `7d 21%` | plan usage, weekly window. Hover for when each window resets and how old the reading is |
 
-Plan usage only exists on a Claude subscription (Pro, Max, Team, Enterprise); with an API key there is nothing to show and the band leaves it out. The figure is the account's, so the latest reading is shared by every session: a chat you just opened shows the last known value until its own first response. A window whose reset time has passed shows `0%`.
+Plan usage only exists on a Claude subscription (Pro, Max, Team, Enterprise); with an API key there is nothing to show and the band leaves it out. The figure is the account's, so the latest reading is shared by every session: a chat you just opened shows the last known value until its own first response. A window whose reset time has passed shows `—` until the next response brings a new figure (another session may already have used part of it). If several sessions write a reading, the newest window and, within a window, the highest figure win.
 
 On the desktop app, hover over any sign to see what it is; a click pins the details of `💤`, `cache` and `⚠`. In the terminal, hover is not reliable and the details are shown inline where there is room.
 
@@ -72,7 +73,7 @@ The band appears after `/reload-plugins` (or in the next session).
 Either of these:
 
 - **Same commands:** in a Code-tab session, type the two `/plugin` lines above. Plugins installed this way are shared with the terminal.
-- **Upload the zip:** download [`git-band-1.0.0.zip`](https://github.com/webstarted/git-band/releases/latest) from the latest release and upload it in claude.ai → **Customize → Plugins**. The desktop app picks it up in new sessions.
+- **Upload the zip:** download the `git-band-<version>.zip` from the [latest release](https://github.com/webstarted/git-band/releases/latest) and upload it in claude.ai → **Customize → Plugins**. The desktop app picks it up in new sessions.
 
 Don't install it both ways: two plugins with the same name override each other and neither shows.
 
@@ -87,11 +88,11 @@ Don't install it both ways: two plugins with the same name override each other a
 
 The long version, with how to build your own status line: [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/).
 
-- Every minute (and at the end of every turn) it runs a handful of read-only `git` commands in the session's folder. It runs `git fetch` only if the last one is more than 15 minutes old. It never pulls, pushes, merges or stashes unless you press a button.
-- Plan usage and context come from the session's own usage figures (`rateLimits` and `context`), the same that feed `/usage` and the status line.
-- The prompt-cache countdown follows each main-thread request. It assumes a 1-hour TTL and notices on its own when the cache behaves like a 5-minute one (shown as `(5m)`).
+- Every minute (and at the end of every turn) it runs a handful of read-only `git` commands in the session's folder (with `core.fsmonitor` off). If the last `git fetch` is more than 15 minutes old it runs one, which contacts your remote with your usual git credentials. It never pulls, pushes, merges or stashes unless you press a button.
+- Plan usage and context come from the session's own usage figures (`rateLimits` and `context`), the ones Claude Code also hands to status lines.
+- The prompt-cache countdown is an estimate: it follows each main-thread request, assumes a 1-hour TTL and notices on its own when the cache behaves like a 5-minute one (shown as `(5m)`).
 - `💤` reads the modification time of the chat's transcript (`~/.claude/projects/…`, or `$CLAUDE_CONFIG_DIR/projects/…`).
-- Nothing leaves your machine. It keeps two small values in the plugin's store: the latest plan-usage reading and the cache time per session (two days).
+- Apart from `git fetch` and the buttons, it sends nothing anywhere. It keeps two small values in the plugin's local store: the latest plan-usage reading and the cache time per session (two days).
 
 ## Develop
 

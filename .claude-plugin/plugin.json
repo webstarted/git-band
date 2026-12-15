@@ -1,11 +1,21 @@
 {
   "name": "git-band",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A band above the Claude Code prompt: git status, context %, plan usage (5h · 7d with reset time), prompt-cache countdown and time since the last message.",
-  "author": { "name": "Webstarted", "url": "https://tools.webstarted.com/" },
+  "author": {
+    "name": "Webstarted",
+    "url": "https://tools.webstarted.com/"
+  },
   "homepage": "https://github.com/webstarted/git-band",
   "repository": "https://github.com/webstarted/git-band",
   "license": "MIT",
-  "keywords": ["git", "statusline", "usage", "rate-limits", "context", "prompt-cache"],
+  "keywords": [
+    "git",
+    "statusline",
+    "usage",
+    "rate-limits",
+    "context",
+    "prompt-cache"
+  ],
   "types": "./types/index.d.ts"
 }

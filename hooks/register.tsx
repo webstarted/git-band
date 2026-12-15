@@ -30,6 +30,9 @@ const costOf = (tokens: number) => (tokens >= COST_HIGHER ? '$$$' : tokens >= CO
 const EMPTY: GitInfo = {
   branch: '?',
   upstream: null,
+  head: null,
+  upstreamHead: null,
+  unknown: false,
   ahead: 0,
   behind: 0,
   base: null,
@@ -45,26 +48,32 @@ const EMPTY: GitInfo = {
   stashOldestAt: null,
 }
 
+// Every git call goes through here. `core.fsmonitor=false`: a repo's configured
+// fsmonitor hook is a program, and the band's background `status` should not run it.
 async function git($: EngineInterface, args: string[], timeoutMs = 5000): Promise<string | null> {
   try {
-    const r = await $.process.run(['git', ...args], { env: GIT_ENV, timeoutMs })
+    const r = await $.process.run(['git', '-c', 'core.fsmonitor=false', ...args], { env: GIT_ENV, timeoutMs })
     return r.exitCode === 0 ? r.stdout.trim() : null
   } catch {
     return null
   }
 }
 
+// Ahead/behind against `ref`, or null if git could not tell (then the band shows
+// `?`, never a ✓ it does not know).
 async function counts($: EngineInterface, ref: string) {
   const r = await git($, ['rev-list', '--left-right', '--count', `HEAD...${ref}`])
   if (!r) return null
   const [ahead, behind] = r.split(/\s+/).map(Number)
-  return { ahead, behind }
+  return Number.isFinite(ahead) && Number.isFinite(behind) ? { ahead: ahead as number, behind: behind as number } : null
 }
 
 // Commits of `ref` that are on no known remote: what is lost if this machine is.
-async function localOnly($: EngineInterface, ref: string): Promise<number> {
+// Null if git could not tell.
+async function localOnly($: EngineInterface, ref: string): Promise<number | null> {
   const r = await git($, ['rev-list', '--count', ref, '--not', '--remotes'])
-  return r ? Number(r) || 0 : 0
+  const n = r == null ? NaN : Number(r)
+  return Number.isFinite(n) ? n : null
 }
 
 // The other local branches (worktree branches too) with commits on no remote.
@@ -73,7 +82,7 @@ async function localOnly($: EngineInterface, ref: string): Promise<number> {
 async function unpushedElsewhere($: EngineInterface, current: string): Promise<BranchUnpushed[]> {
   const refs = await git($, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])
   const others = (refs ?? '').split('\n').map(l => l.trim()).filter(b => b && b !== current)
-  const counted = await Promise.all(others.map(async (b): Promise<BranchUnpushed> => ({ branch: b, n: await localOnly($, `refs/heads/${b}`) })))
+  const counted = await Promise.all(others.map(async (b): Promise<BranchUnpushed> => ({ branch: b, n: (await localOnly($, `refs/heads/${b}`)) ?? 0 })))
   return counted.filter(c => c.n)
 }
 
@@ -109,7 +118,7 @@ async function snapshot($: EngineInterface, fetchFailed: boolean): Promise<GitIn
 
   // In batches: what depends on nothing runs at once (on Windows every git is a
   // new, expensive process).
-  const [remotes, symbolic, upstream, onMain, onMaster, porcelain, top, stash, fetchHead] = await Promise.all([
+  const [remotes, symbolic, upstream, onMain, onMaster, porcelain, top, stash, fetchHead, head, upstreamHead] = await Promise.all([
     git($, ['remote']),
     git($, ['symbolic-ref', '--short', 'HEAD']),
     git($, ['rev-parse', '--abbrev-ref', '@{u}']),
@@ -119,6 +128,8 @@ async function snapshot($: EngineInterface, fetchFailed: boolean): Promise<GitIn
     git($, ['rev-parse', '--show-toplevel']),
     stashInfo($),
     git($, ['rev-parse', '--git-path', 'FETCH_HEAD']),
+    git($, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+    git($, ['rev-parse', '--verify', '--quiet', '@{u}']),
   ])
   const hasRemote = Boolean(remotes)
   const names = (remotes ?? '').split('\n').filter(Boolean)
@@ -137,10 +148,15 @@ async function snapshot($: EngineInterface, fetchFailed: boolean): Promise<GitIn
     dirtyWorktrees($, top),
   ])
 
+  // Ahead/behind that git could not read: shown as `?`, with no buttons.
+  const unknown = upstream ? up == null : orphan == null
   return {
     branch,
     upstream,
-    ahead: up?.ahead ?? orphan,
+    head,
+    upstreamHead,
+    unknown,
+    ahead: (upstream ? up?.ahead : orphan) ?? 0,
     behind: up?.behind ?? 0,
     base,
     baseBehind: vsBase?.behind ?? 0,
@@ -167,7 +183,7 @@ const ago = (ms: number, now: number) => {
 
 let fetchFailed = false
 
-// Last error, shown in the band instead of vanishing.
+// Last error, for the debug log.
 let lastError: string | null = null
 
 async function refresh($: EngineInterface) {
@@ -178,6 +194,7 @@ async function refresh($: EngineInterface) {
   } catch (err) {
     // If something fails, the last good state stays on screen.
     lastError = `refresh: ${String(err).slice(0, 200)}`
+    $.ui.log(`git-band ${lastError}`, { to: 'debug' })
   }
   await noteLastActive($)
 }
@@ -323,46 +340,90 @@ async function fetchAndRefresh($: EngineInterface) {
   await refresh($)
 }
 
-// The «Pull» button: fast-forward only. If anything local is in the way, git refuses.
-async function pull($: EngineInterface) {
-  const before = await read($, info)
-  const ok = (await git($, ['merge', '--ff-only', '--quiet', '@{u}'], 15_000)) !== null
-  await refresh($)
-  $.ui.toast(
-    ok
-      ? `git: pulled ${typeof before === 'object' && before ? `${before.behind} commit(s) into ${before.branch}` : 'the latest'}`
-      : 'git: could not fast-forward without touching local changes. Ask Claude to sort it out.',
-  )
+const isMainBranch = (g: GitInfo) => g.branch === 'main' || g.branch === 'master'
+
+// Pull: on main/master, behind, nothing of our own, and every count known.
+const canPull = (g: GitInfo) => !g.unknown && isMainBranch(g) && g.upstream !== null && g.upstreamHead !== null && g.behind > 0 && g.ahead === 0
+
+// Push: something to push, nothing to pull (diverged is a rebase, a job for a
+// session), on a branch, and every count known.
+const canPush = (g: GitInfo) =>
+  !g.unknown && g.branch !== 'HEAD detached' && g.head !== null && (g.upstream !== null || g.remote != null) && g.ahead > 0 && g.behind === 0
+
+// The state as shown, or null if none.
+async function shown($: EngineInterface): Promise<GitInfo | null> {
+  const g = await read($, info)
+  return typeof g === 'object' && g !== null ? { ...EMPTY, ...g } : null
 }
 
-// The «Push» button: only with nothing to pull (diverged is a rebase, a job for a
-// session). It publishes, so it takes two clicks.
+// A button acts only on what the band showed: the state is read again and must
+// still be the same branch and commits, or nothing runs.
+async function stillAsShown($: EngineInterface, was: GitInfo): Promise<GitInfo | null> {
+  const now = await snapshot($, fetchFailed)
+  if (now === 'nogit' || now.branch !== was.branch || now.head !== was.head || now.upstream !== was.upstream || now.upstreamHead !== was.upstreamHead) return null
+  return now
+}
+
+const CHANGED = 'git: the repo changed since the band was drawn. Check it and press again.'
+
+// The «Pull» button: fast-forward only, to the upstream commit the band showed.
+// If anything local is in the way, git refuses.
+async function pull($: EngineInterface) {
+  const was = await shown($)
+  const g = was ? await stillAsShown($, was) : null
+  if (!g || !canPull(g) || !g.upstreamHead) {
+    await refresh($)
+    $.ui.toast(CHANGED)
+    return
+  }
+  const ok = (await git($, ['merge', '--ff-only', '--quiet', g.upstreamHead], 15_000)) !== null
+  await refresh($)
+  $.ui.toast(ok ? `git: pulled ${g.behind} commit(s) into ${g.branch}` : 'git: could not fast-forward without touching local changes. Ask Claude to sort it out.')
+}
+
+// The «Push» button publishes, so it takes two clicks, and the second one pushes
+// only what the first one was about: the same branch at the same commit.
 const PUSH_CONFIRM_MS = 8_000
 // A stash entry older than a day is no longer «just for a second»: red.
 const STASH_OLD_MS = 24 * 60 * 60 * 1000
-let pushAskedAt = -Infinity
+let pushAsked: { at: number; branch: string; head: string | null } | null = null
+
+const pushConfirmingAt = (now: number) => (pushAsked && now - pushAsked.at <= PUSH_CONFIRM_MS ? pushAsked : null)
+
+// Exactly one branch, never forced, no tags, no submodules: the refspec names the
+// commit and the destination branch.
+async function pushArgs($: EngineInterface, g: GitInfo): Promise<string[] | null> {
+  const safe = ['push', '--quiet', '--no-follow-tags', '--recurse-submodules=no']
+  if (!g.upstream) return g.remote ? [...safe, '-u', g.remote, `refs/heads/${g.branch}:refs/heads/${g.branch}`] : null
+  const [remote, merge] = await Promise.all([git($, ['config', '--get', `branch.${g.branch}.remote`]), git($, ['config', '--get', `branch.${g.branch}.merge`])])
+  // A local upstream (`.`) or an odd merge ref is a job for a session, not a button.
+  if (!remote || remote === '.' || !merge?.startsWith('refs/heads/') || !g.head) return null
+  return [...safe, remote, `${g.head}:${merge}`]
+}
 
 async function push($: EngineInterface) {
   const now = await $.clock.now()
-  if (now - pushAskedAt > PUSH_CONFIRM_MS) {
-    pushAskedAt = now
+  const was = await shown($)
+  const asked = pushConfirmingAt(now)
+  if (!was) return
+  if (!asked || asked.branch !== was.branch || asked.head !== was.head) {
+    pushAsked = { at: now, branch: was.branch, head: was.head }
     $.ui.invalidate('ui.render')
     // Goes back to «⬆ Push» on its own if not confirmed.
     $.clock.after(PUSH_CONFIRM_MS + 100, () => $.ui.invalidate('ui.render'))
     return
   }
-  pushAskedAt = -Infinity
-  const before = await read($, info)
-  // Without an upstream it creates one: `push -u <remote> HEAD`, same branch name.
-  const g = typeof before === 'object' && before ? before : null
-  const args = g && !g.upstream && g.remote ? ['push', '--quiet', '-u', g.remote, 'HEAD'] : ['push', '--quiet']
+  pushAsked = null
+  const g = await stillAsShown($, was)
+  const args = g && canPush(g) ? await pushArgs($, g) : null
+  if (!g || !args) {
+    await refresh($)
+    $.ui.toast(g ? 'git: this branch needs a push the band does not do. Ask Claude.' : CHANGED)
+    return
+  }
   const ok = (await git($, args, 30_000)) !== null
   await refresh($)
-  $.ui.toast(
-    ok
-      ? `git: pushed ${typeof before === 'object' && before ? `${before.ahead} commit(s) of ${before.branch}` : 'what was pending'}`
-      : 'git: push failed (credentials, or the remote moved?). Ask Claude to look at it.',
-  )
+  $.ui.toast(ok ? `git: pushed ${g.ahead} commit(s) of ${g.branch}` : 'git: push failed (credentials, or the remote moved?). Ask Claude to look at it.')
 }
 
 // --- Prompt cache -------------------------------------------------------------
@@ -477,7 +538,7 @@ function cacheView($: EngineInterface, e: RenderInput<'AbovePrompt'>, c: CacheIn
   return (
     <Box>
       <Box key="cache-hover">
-        {reveal($, e, cachePinned)(<Text dimColor>prompt cache {left <= 0 ? `expired ${hhmm(exp)}` : `expires ${hhmm(exp)}`} · </Text>)}
+        {reveal($, e, cachePinned)(<Text dimColor>prompt cache (estimate) {left <= 0 ? `expired ${hhmm(exp)}` : `expires ${hhmm(exp)}`} · </Text>)}
         {isLow ? <Text color="warning">⏳</Text> : null}
         {left <= 0 ? (
           <Button key="cache" plain onPress={() => toggleCachePin($)}>
@@ -509,7 +570,8 @@ const ctxColor = (pct: number) => (pct >= 85 ? 'error' : pct >= 70 ? 'warning' :
 // same as /usage), via `$.session.usage().rateLimits`. No endpoint, no credentials,
 // no tokens. The quota is the account's, so the latest reading goes to the store
 // and any session sees it, even a freshly opened one (which has no figure until its
-// first response); the newest wins. A window whose reset has passed shows 0%.
+// first response); readings are merged so the newest wins. A window whose reset
+// has passed shows `—` until a new reading arrives.
 type UsageWin = { kind: string; pct: number; resetsAt: number | null }
 type UsageSnap = { at: number; wins: UsageWin[] }
 const USAGE_STORE = 'git-band.usage'
@@ -525,7 +587,28 @@ const usageOf = (v: unknown): UsageSnap | null => {
   return s && typeof s.at === 'number' && Array.isArray(s.wins) && s.wins.every(w => w && typeof w.kind === 'string' && typeof w.pct === 'number') ? s : null
 }
 
+// Two readings of the same window: within one window usage only grows, so the
+// later window wins, and in the same window the higher percent. This way an old
+// reading (a session reloaded, another account's machine state) never overwrites
+// a newer one, whoever writes last.
+const SAME_WINDOW_MS = 5 * 60_000
+function betterWin(a: UsageWin | undefined, b: UsageWin | undefined): UsageWin | undefined {
+  if (!a || !b) return a ?? b
+  const ra = a.resetsAt ?? 0
+  const rb = b.resetsAt ?? 0
+  if (Math.abs(ra - rb) > SAME_WINDOW_MS) return ra > rb ? a : b
+  return b.pct > a.pct ? b : a
+}
+
+function mergeUsage(a: UsageSnap | null, b: UsageSnap | null): UsageSnap | null {
+  if (!a || !b) return a ?? b
+  const kinds = [...new Set([...a.wins, ...b.wins].map(w => w.kind))]
+  const wins = kinds.map(k => betterWin(a.wins.find(w => w.kind === k), b.wins.find(w => w.kind === k))).filter((w): w is UsageWin => w != null)
+  return { at: Math.max(a.at, b.at), wins }
+}
+
 async function currentUsage($: EngineInterface, now: number): Promise<UsageSnap | null> {
+  let own: UsageSnap | null = null
   try {
     const wins = (await $.session.usage()).rateLimits
       .filter(r => USAGE_KINDS[r.kind])
@@ -533,34 +616,38 @@ async function currentUsage($: EngineInterface, now: number): Promise<UsageSnap 
     const key = JSON.stringify(wins)
     if (wins.length && key !== usageOwnKey) {
       usageOwnKey = key
-      usageMem = { at: now, wins }
-      $.store.set(USAGE_STORE, usageMem).catch(() => {})
+      own = { at: now, wins }
     }
   } catch {
     // No figure of our own: the stored one stays.
   }
-  if (now - usageLoadedAt >= USAGE_RELOAD_MS) {
+  if (own || now - usageLoadedAt >= USAGE_RELOAD_MS) {
     usageLoadedAt = now
     try {
-      const s = usageOf(await $.store.get(USAGE_STORE))
-      if (s && (!usageMem || s.at > usageMem.at)) usageMem = s
+      const stored = usageOf(await $.store.get(USAGE_STORE))
+      const merged = mergeUsage(stored, own)
+      if (own && merged && JSON.stringify(merged.wins) !== JSON.stringify(stored?.wins)) $.store.set(USAGE_STORE, merged).catch(() => {})
+      usageMem = mergeUsage(usageMem, merged)
     } catch {
       // No store: only this session's.
+      usageMem = mergeUsage(usageMem, own)
     }
   }
   return usageMem
 }
 
-// The window as it stands now: if its reset has passed, empty.
-const usageWin = (w: UsageWin, now: number) => (w.resetsAt != null && w.resetsAt <= now ? { ...w, pct: 0, resetsAt: null } : w)
+// The window as it stands now: if its reset has passed, the figure is unknown
+// (`5h —`) until a new reading arrives: another session may have used it already.
+type ShownWin = { kind: string; pct: number | null; resetsAt: number | null }
+const usageWin = (w: UsageWin, now: number): ShownWin => (w.resetsAt != null && w.resetsAt <= now ? { kind: w.kind, pct: null, resetsAt: null } : w)
 const usageColor = (pct: number) => (pct >= 90 ? 'error' : pct >= 70 ? 'warning' : undefined)
 // `5h 12% ↺16:40 · 7d 21%`: the 5-hour window carries its reset time in view.
 const usageText = (s: UsageSnap, now: number) =>
   s.wins
     .map(w => usageWin(w, now))
-    .map(w => `${USAGE_KINDS[w.kind]} ${Math.round(w.pct)}%${w.kind === 'five_hour' && w.resetsAt != null ? ` ↺${hhmm(w.resetsAt)}` : ''}`)
+    .map(w => `${USAGE_KINDS[w.kind]} ${w.pct == null ? '—' : `${Math.round(w.pct)}%`}${w.kind === 'five_hour' && w.resetsAt != null ? ` ↺${hhmm(w.resetsAt)}` : ''}`)
     .join(' · ')
-const usageWorst = (s: UsageSnap, now: number) => Math.max(...s.wins.map(w => usageWin(w, now).pct))
+const usageWorst = (s: UsageSnap, now: number) => Math.max(0, ...s.wins.map(w => usageWin(w, now).pct ?? 0))
 
 // In view `5h 12% ↺16:40 · 7d 21%`; on hover, to its left: when each window resets
 // and how old the reading is.
@@ -573,7 +660,8 @@ function usageView($: EngineInterface, e: RenderInput<'AbovePrompt'>, s: UsageSn
     .filter(w => w.resetsAt != null)
     .map(w => `${USAGE_KINDS[w.kind]} resets ${whenText(w.resetsAt as number, now)}`)
   const age = now - s.at >= 60 * 60_000 ? `as of ${whenText(s.at, now)}` : now - s.at >= 5 * 60_000 ? `as of ${Math.floor((now - s.at) / 60_000)}m ago` : null
-  const detail = ['plan usage', ...resets, ...(age ? [age] : [])].join(' · ')
+  const waiting = s.wins.some(w => usageWin(w, now).pct == null) ? ['a window reset: waiting for the next response'] : []
+  const detail = ['plan usage', ...resets, ...waiting, ...(age ? [age] : [])].join(' · ')
   return (
     <Box key="usage-hover" flexShrink={0}>
       <Text> </Text>
@@ -644,19 +732,22 @@ function toggleElsewherePin($: EngineInterface) {
 // (beside a question) there are no buttons or hover.
 function gitParts($: EngineInterface, e: RenderInput, g: GitInfo, now: number, withButtons: boolean) {
   const { Box, Button, Text } = $.ui.resolve(e)
-  const isMain = g.branch === 'main' || g.branch === 'master'
-  const canPull = withButtons && isMain && g.upstream !== null && g.behind > 0 && g.ahead === 0
-  const canPush = withButtons && (g.upstream !== null || g.remote != null) && g.ahead > 0 && g.behind === 0
+  const isMain = isMainBranch(g)
+  const showPull = withButtons && canPull(g)
+  const showPush = withButtons && canPush(g)
   const others = g.otherUnpushed ?? []
   const othersN = others.reduce((t, b) => t + b.n, 0)
   const dirtyWt = g.otherDirty ?? []
   const dirtyWtN = dirtyWt.reduce((t, w) => t + w.n, 0)
   const stashOld = g.stashOldestAt != null && now - g.stashOldestAt > STASH_OLD_MS
-  const pushConfirming = now - pushAskedAt <= PUSH_CONFIRM_MS
+  const asked = pushConfirmingAt(now)
+  const pushConfirming = asked != null && asked.branch === g.branch && asked.head === g.head
   const baseName = g.base?.replace(/^origin\//, '') ?? 'main'
 
   const sync = !g.hasRemote ? (
     <Text color="warning"> no remote</Text>
+  ) : g.unknown ? (
+    tip($, e, 'sync', 'could not read ahead/behind', 'right', withButtons, <Text color="warning"> ?</Text>)
   ) : !g.upstream && g.ahead ? (
     <Text color="error"> ↑{g.ahead} no upstream</Text>
   ) : !g.upstream ? (
@@ -711,10 +802,10 @@ function gitParts($: EngineInterface, e: RenderInput, g: GitInfo, now: number, w
         <Text dimColor wrap="truncate-end"> · ↻ {ago(g.fetchedAt, now)}</Text>
       ) : null}
       <Box {...keep}>
-        {canPull ? <Text> </Text> : null}
-        {canPull ? <Button key="pull" label="⬇ Pull" variant="primary" onPress={() => pull($)} /> : null}
-        {canPush ? <Text> </Text> : null}
-        {canPush ? (
+        {showPull ? <Text> </Text> : null}
+        {showPull ? <Button key="pull" label="⬇ Pull" variant="primary" onPress={() => pull($)} /> : null}
+        {showPush ? <Text> </Text> : null}
+        {showPush ? (
           <Button key="push" label={pushConfirming ? `⬆ push ${g.ahead}?` : '⬆ Push'} variant={pushConfirming ? 'primary' : undefined} onPress={() => push($)} />
         ) : null}
       </Box>
@@ -817,9 +908,11 @@ export const register: Register = on => {
     // A resumed session (old chat, machine back from sleep) relaunches the mod
     // without session.start: without this the band would not return until the end
     // of the first turn.
+    // Timers are armed from the render too: after a reload the state survives but
+    // the timers do not, and no other event may come for a while.
+    ensureTimers($)
     if (!kicked && (await read($, info)) == null) {
       kicked = true
-      ensureTimers($)
       refresh($).then(() => $.ui.invalidate('ui.render'))
     }
     try {
@@ -839,12 +932,14 @@ export const register: Register = on => {
       }
       return (await drawBand($, e)) ?? next(e)
     } catch (err) {
-      // Never vanish silently: if drawing fails, the band says so.
+      // Never vanish silently: if drawing fails, the band says so. The detail goes
+      // to the debug log, not on screen, where it could show local paths.
       lastError = `render: ${String(err).slice(0, 200)}`
+      $.ui.log(`git-band ${lastError}`, { to: 'debug' })
       const { Box, Text } = $.ui.resolve(e)
       return (
         <Box>
-          <Text color="error">⎇ git-band: {lastError}</Text>
+          <Text color="error">⎇ git-band: could not draw (details in claude --debug)</Text>
         </Box>
       )
     }

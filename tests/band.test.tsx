@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 const BAND = {
   plugin: 'git-band',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
 
 // git answers by arguments; anything missing exits 1.
@@ -20,12 +20,16 @@ const MAIN_CLEAN: Repo = {
   'rev-parse --verify --quiet origin/main': 'abc',
   'status --porcelain': '',
   'rev-parse --show-toplevel': '/repo',
+  'rev-parse --verify --quiet HEAD': 'h1',
+  'rev-parse --verify --quiet @{u}': 'u1',
+  'config --get branch.main.remote': 'origin',
+  'config --get branch.main.merge': 'refs/heads/main',
 }
 
 const MAIN_BEHIND: Repo = {
   ...MAIN_CLEAN,
   'rev-list --left-right --count HEAD...@{u}': '0\t2',
-  'merge --ff-only --quiet @{u}': '',
+  'merge --ff-only --quiet u1': '',
 }
 
 const BRANCH_BEHIND: Repo = {
@@ -35,6 +39,8 @@ const BRANCH_BEHIND: Repo = {
   'rev-parse --verify --quiet origin/main': 'abc',
   'rev-list --left-right --count HEAD...origin/main': '1\t3',
   'status --porcelain': ' M a.txt\n?? b.txt\n',
+  'rev-parse --verify --quiet HEAD': 'f1',
+  'rev-list --count HEAD --not --remotes': '0',
 }
 
 // Folders by path: names ending in / are directories.
@@ -58,8 +64,9 @@ function world(on: On, repo: Repo, tree: Tree = {}, runs: string[] = [], now = 0
     }
   })
   on('process.run', async (_$, e) => {
-    runs.push(e.argv.slice(1).join(' '))
-    const out = repo[e.argv.slice(1).join(' ')]
+    const args = (e.argv[1] === '-c' && e.argv[2] === 'core.fsmonitor=false' ? e.argv.slice(3) : e.argv.slice(1)).join(' ')
+    runs.push(args)
+    const out = repo[args]
     return { value: { exitCode: out === undefined ? 1 : 0, stdout: out ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.start', async (_$, e) => ({ cwd: e.cwd }))
@@ -98,33 +105,35 @@ test('main behind: Pull runs the fast-forward', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /↓2/ })).toBeDefined()
   await ui.press({ key: 'pull' })
-  expect(runs).toContain('merge --ff-only --quiet @{u}')
+  expect(runs).toContain('merge --ff-only --quiet u1')
   await ui.unmount()
 })
 
 test('unpushed commits: Push asks to confirm and the second click pushes', async ($, on) => {
   const runs: string[] = []
-  world(on, { ...MAIN_CLEAN, 'rev-list --left-right --count HEAD...@{u}': '2\t0', 'push --quiet': '' }, {}, runs)
+  const PUSH = 'push --quiet --no-follow-tags --recurse-submodules=no origin h1:refs/heads/main'
+  world(on, { ...MAIN_CLEAN, 'rev-list --left-right --count HEAD...@{u}': '2\t0', [PUSH]: '' }, {}, runs)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.press({ key: 'push' })
-  expect(runs).not.toContain('push --quiet')
+  expect(runs.some(r => r.startsWith('push'))).toBe(false)
   expect((await ui.find({ key: 'push' }))?.text).toBe('⬆ push 2?')
   await ui.press({ key: 'push' })
-  expect(runs).toContain('push --quiet')
+  expect(runs).toContain(PUSH)
   await ui.unmount()
 })
 
 test('branch without upstream with commits: red ↑N, and Push creates the upstream', async ($, on) => {
   const runs: string[] = []
-  const repo: Repo = { ...BRANCH_BEHIND, 'rev-list --count HEAD --not --remotes': '2', 'push --quiet -u origin HEAD': '' }
+  const PUSH = 'push --quiet --no-follow-tags --recurse-submodules=no -u origin refs/heads/feature:refs/heads/feature'
+  const repo: Repo = { ...BRANCH_BEHIND, 'rev-list --count HEAD --not --remotes': '2', [PUSH]: '' }
   world(on, repo, {}, runs)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', color: 'error', text: /↑2 no upstream/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /↑2 no upstream/ }))?.props.color).toBe('error')
   await ui.press({ key: 'push' })
   await ui.press({ key: 'push' })
-  expect(runs).toContain('push --quiet -u origin HEAD')
+  expect(runs).toContain(PUSH)
   await ui.unmount()
 })
 
@@ -148,7 +157,7 @@ test('stash older than a day: red 📦N', async ($, on) => {
   world(on, { ...MAIN_CLEAN, 'stash list --format=%ct': '1' }, {}, [], 2 * 24 * 60 * 60_000)
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', color: 'error', text: /📦1/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /📦1/ }))?.props.color).toBe('error')
   await ui.unmount()
 })
 
@@ -227,7 +236,7 @@ test('cache: survives a relaunch via the store and shows a red «0m $$»', async
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await clock.advance(1)
   expect((await ui.find({ key: 'cache' }))?.text).toBe('cache 0m $$')
-  expect(await ui.find({ type: 'Text', color: 'error', text: /cache 0m/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /cache 0m/ }))?.props.color).toBe('error')
   await ui.unmount()
 })
 
@@ -293,11 +302,68 @@ test('plan usage: 5h with its reset time and 7d, 0% once the window has reset', 
   })
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', color: 'warning', text: /5h 73% ↺\d+:\d\d · 7d 21%/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /5h 73% ↺\d+:\d\d · 7d 21%/ }))?.props.color).toBe('warning')
   expect((store['git-band.usage'] as { wins: unknown[] }).wins.length).toBe(2)
   await clock.advance(2 * HOUR)
   await ui.unmount()
   const again = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await again.find({ type: 'Text', text: /5h 0% · 7d 21%/ })).toBeDefined()
+  expect(await again.find({ type: 'Text', text: /5h — · 7d 21%/ })).toBeDefined()
   await again.unmount()
+})
+
+test('ahead/behind unreadable: «?» and no buttons, never a ✓', async ($, on) => {
+  const repo: Repo = { ...MAIN_CLEAN }
+  delete repo['rev-list --left-right --count HEAD...@{u}']
+  world(on, repo)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: / \?$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓/ })).toBeUndefined()
+  expect(await ui.find({ key: 'pull' })).toBeUndefined()
+  expect(await ui.find({ key: 'push' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Pull does nothing if the upstream moved since the band was drawn', async ($, on) => {
+  const runs: string[] = []
+  const repo: Repo = { ...MAIN_BEHIND }
+  world(on, repo, {}, runs)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  repo['rev-parse --verify --quiet @{u}'] = 'u2'
+  await ui.press({ key: 'pull' })
+  expect(runs.some(r => r.startsWith('merge'))).toBe(false)
+  await ui.unmount()
+})
+
+test('Push confirmed for one commit does not push another', async ($, on) => {
+  const runs: string[] = []
+  const repo: Repo = { ...MAIN_CLEAN, 'rev-list --left-right --count HEAD...@{u}': '1\t0' }
+  world(on, repo, {}, runs)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'push' })
+  repo['rev-parse --verify --quiet HEAD'] = 'h2'
+  await ui.press({ key: 'push' })
+  expect(runs.some(r => r.startsWith('push'))).toBe(false)
+  await ui.unmount()
+})
+
+test('plan usage: an older reading never overwrites a newer one in the store', async ($, on) => {
+  const HOUR = 60 * 60_000
+  const t0 = Date.parse('2026-12-14T12:00:00Z')
+  world(on, MAIN_CLEAN, {}, [], t0)
+  const reset = new Date(t0 + HOUR).toISOString()
+  on('session.usage', async () => ({ value: { startedAt: 0, context: { window: 200_000, tokens: 1, percent: 1 }, rateLimits: [{ kind: 'five_hour', percentUsed: 10, resetsAt: reset }], cost: 0 } as never }))
+  const store: Record<string, unknown> = { 'git-band.usage': { at: t0 - 60_000, wins: [{ kind: 'five_hour', pct: 40, resetsAt: Date.parse(reset) }] } }
+  on('store.get', async (_$, e) => ({ value: store[e.key] }))
+  on('store.set', async (_$, e) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /5h 40%/ })).toBeDefined()
+  expect((store['git-band.usage'] as { wins: { pct: number }[] }).wins[0]?.pct).toBe(40)
+  await ui.unmount()
 })

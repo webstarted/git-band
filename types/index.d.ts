@@ -7,6 +7,11 @@ export type WorktreeDirty = { name: string; n: number }
 export type GitInfo = {
   branch: string
   upstream: string | null
+  // HEAD and upstream commits as shown, so Pull and Push act on exactly those.
+  head: string | null
+  upstreamHead: string | null
+  // Ahead/behind could not be read: shown as `?`, with no buttons.
+  unknown: boolean
   ahead: number
   behind: number
   base: string | null
