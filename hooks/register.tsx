@@ -172,10 +172,184 @@ async function snapshot($: EngineInterface, fetchFailed: boolean): Promise<GitIn
   }
 }
 
+// --- Language -----------------------------------------------------------------
+// Every word the band shows, per language. The ⚙ at the right end of the band
+// switches it; the choice goes to the store (all sessions). Until someone picks
+// one, it follows the system locale (LC_ALL, LC_MESSAGES, LANG): `es…` is Spanish,
+// anything else English. To add a language: one entry in LANGS and one in STR.
+type Lang = 'en' | 'es'
+const LANGS: { id: Lang; name: string }[] = [
+  { id: 'en', name: 'English' },
+  { id: 'es', name: 'Español' },
+]
+
+const EN = {
+  now: 'now',
+  months: (n: number) => `${n}mo`,
+  years: (n: number) => `${n}y`,
+  today: 'today',
+  yesterday: 'yesterday',
+  tomorrow: 'tomorrow',
+  days: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+  monthNames: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  date: (d: Date, sameYear: boolean, time: string, days: string[], months: string[]) =>
+    sameYear ? `${days[d.getDay()]} ${months[d.getMonth()]} ${d.getDate()} ${time}` : `${months[d.getMonth()]} ${d.getDate()} ${d.getFullYear()} ${time}`,
+  lastMessage: 'last message',
+  changed: 'git: the repo changed since the band was drawn. Check it and press again.',
+  pulled: (n: number, b: string) => `git: pulled ${n} commit(s) into ${b}`,
+  pullFailed: 'git: could not fast-forward without touching local changes. Ask Claude to sort it out.',
+  pushUnsupported: 'git: this branch needs a push the band does not do. Ask Claude.',
+  pushed: (n: number, b: string) => `git: pushed ${n} commit(s) of ${b}`,
+  pushFailed: 'git: push failed (credentials, or the remote moved?). Ask Claude to look at it.',
+  cacheHover: (expired: boolean, time: string) => `prompt cache (estimate) ${expired ? 'expired' : 'expires'} ${time}`,
+  contextUsed: 'context used',
+  planUsage: 'plan usage',
+  resets: (k: string, when: string) => `${k} resets ${when}`,
+  asOf: (when: string) => `as of ${when}`,
+  asOfMinutes: (m: number) => `as of ${m}m ago`,
+  waiting: 'a window reset: waiting for the next response',
+  noGit: 'no git',
+  noRemote: 'no remote',
+  noUpstream: 'no upstream',
+  unreadable: 'could not read ahead/behind',
+  upToDate: (u: string) => `up to date with ${u}`,
+  toPull: (n: number) => `${n} commits to pull`,
+  notPushed: (n: number) => `${n} commits not pushed`,
+  currentBranch: 'current branch',
+  fromBase: (b: string) => `from ${b}`,
+  uncommitted: 'uncommitted files',
+  stash: 'stash entries',
+  stashOld: 'stash entries, one over a day old',
+  fetchFailed: 'failed',
+  pull: '⬇ Pull',
+  push: '⬆ Push',
+  pushConfirm: (n: number) => `⬆ push ${n}?`,
+  cacheExpiredLine: (time: string, cost: string) => `cache expired ${time} ${cost}`,
+  cacheLine: (m: number, time: string) => `cache ${m}m (expires ${time})`,
+  drawFailed: 'could not draw (details in claude --debug)',
+  language: 'language',
+}
+
+const ES: typeof EN = {
+  now: 'ahora',
+  months: (n: number) => `${n} ${n === 1 ? 'mes' : 'meses'}`,
+  years: (n: number) => `${n} ${n === 1 ? 'año' : 'años'}`,
+  today: 'hoy',
+  yesterday: 'ayer',
+  tomorrow: 'mañana',
+  days: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+  monthNames: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+  date: (d: Date, sameYear: boolean, time: string, days: string[]) =>
+    sameYear ? `${days[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} ${time}` : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} ${time}`,
+  lastMessage: 'último mensaje',
+  changed: 'git: el repo cambió desde que se dibujó la franja. Revisalo y volvé a tocar.',
+  pulled: (n: number, b: string) => `git: bajé ${n} commit(s) en ${b}`,
+  pullFailed: 'git: no pude avanzar sin pisar cambios locales. Pedile a Claude que lo resuelva.',
+  pushUnsupported: 'git: esta branch necesita un push que la franja no hace. Pedíselo a Claude.',
+  pushed: (n: number, b: string) => `git: subí ${n} commit(s) de ${b}`,
+  pushFailed: 'git: el push falló (¿credenciales, o el remoto avanzó?). Pedile a Claude que lo mire.',
+  cacheHover: (expired: boolean, time: string) => `cache del prompt (estimado) ${expired ? 'venció' : 'vence'} ${time}`,
+  contextUsed: 'contexto usado',
+  planUsage: 'uso del plan',
+  resets: (k: string, when: string) => `${k} vuelve ${when}`,
+  asOf: (when: string) => `dato de ${when}`,
+  asOfMinutes: (m: number) => `dato de hace ${m}m`,
+  waiting: 'una ventana volvió: falta la próxima respuesta',
+  noGit: 'sin git',
+  noRemote: 'sin remoto',
+  noUpstream: 'sin upstream',
+  unreadable: 'no pude leer adelante/atrás',
+  upToDate: (u: string) => `al día con ${u}`,
+  toPull: (n: number) => `${n} commits para bajar`,
+  notPushed: (n: number) => `${n} commits sin subir`,
+  currentBranch: 'branch actual',
+  fromBase: (b: string) => `de ${b}`,
+  uncommitted: 'archivos sin commitear',
+  stash: 'entradas del stash',
+  stashOld: 'entradas del stash, una de más de un día',
+  fetchFailed: 'falló',
+  pull: '⬇ Bajar',
+  push: '⬆ Subir',
+  pushConfirm: (n: number) => `⬆ ¿subir ${n}?`,
+  cacheExpiredLine: (time: string, cost: string) => `cache vencido ${time} ${cost}`,
+  cacheLine: (m: number, time: string) => `cache ${m}m (vence ${time})`,
+  drawFailed: 'no se pudo dibujar (detalle en claude --debug)',
+  language: 'idioma',
+}
+
+const STR: Record<Lang, typeof EN> = { en: EN, es: ES }
+const LANG_STORE = 'git-band.lang'
+const LANG_RELOAD_MS = 60_000
+let lang: Lang = 'en'
+let langLoadedAt = -Infinity
+const t = () => STR[lang]
+
+const langOf = (v: unknown): Lang | null => (LANGS.some(l => l.id === v) ? (v as Lang) : null)
+
+// The stored choice, else the system locale. Re-read every minute, so a change
+// made in another session arrives here too.
+async function loadLang($: EngineInterface) {
+  const now = await $.clock.now()
+  if (now - langLoadedAt < LANG_RELOAD_MS) return
+  langLoadedAt = now
+  try {
+    const stored = langOf(await $.store.get(LANG_STORE))
+    if (stored) {
+      lang = stored
+      return
+    }
+  } catch {
+    // No store: the locale decides.
+  }
+  const locale = ((await $.env.get('LC_ALL')) || (await $.env.get('LC_MESSAGES')) || (await $.env.get('LANG')) || '').toLowerCase()
+  lang = locale.startsWith('es') ? 'es' : 'en'
+}
+
+let langPinned = false
+
+function toggleLangPin($: EngineInterface) {
+  langPinned = !langPinned
+  $.ui.invalidate('ui.render')
+}
+
+async function pickLang($: EngineInterface, next: Lang) {
+  lang = next
+  langPinned = false
+  $.ui.invalidate('ui.render')
+  try {
+    await $.store.set(LANG_STORE, next)
+  } catch {
+    // Not saved: this session keeps it until it reloads.
+  }
+}
+
+// `⚙` at the right end; a click opens the languages to its left, the current one
+// highlighted. (Click, not hover: in the terminal it would take the whole band.)
+function langView($: EngineInterface, e: RenderInput<'AbovePrompt'>) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  return (
+    <Box key="lang-box" flexShrink={0}>
+      <Text dimColor> · </Text>
+      {langPinned ? (
+        <Box flexShrink={0}>
+          <Text dimColor>{t().language}: </Text>
+          {LANGS.map(l => (
+            <Box key={`lang-${l.id}-box`} flexShrink={0}>
+              <Button key={`lang-${l.id}`} label={l.name} variant={l.id === lang ? 'primary' : undefined} dimColor={l.id !== lang} onPress={() => void pickLang($, l.id)} />
+              <Text> </Text>
+            </Box>
+          ))}
+        </Box>
+      ) : null}
+      <Button key="lang" plain dimColor={!langPinned} label="⚙" onPress={() => toggleLangPin($)} />
+    </Box>
+  )
+}
+
 // Short age: «now», «5m», «3h», «2d».
 const ago = (ms: number, now: number) => {
   const min = Math.max(0, Math.floor((now - ms) / 60_000))
-  if (min < 1) return 'now'
+  if (min < 1) return t().now
   if (min < 60) return `${min}m`
   const h = Math.floor(min / 60)
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`
@@ -261,12 +435,9 @@ const idleText = (ms: number) => {
   const d = Math.floor(h / 24)
   if (h < 24) return `${h}h`
   if (d < 60) return `${d}d`
-  if (d < 365) return `${Math.floor(d / 30)}mo`
-  return `${Math.floor(d / 365)}y`
+  if (d < 365) return t().months(Math.floor(d / 30))
+  return t().years(Math.floor(d / 365))
 }
-
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const hhmm = (ms: number) => {
   const d = new Date(ms)
@@ -277,11 +448,11 @@ const hhmm = (ms: number) => {
 const whenText = (ms: number, now: number) => {
   const d = new Date(ms)
   const day = (t: number) => new Date(t).toDateString()
-  if (day(ms) === day(now)) return `today ${hhmm(ms)}`
-  if (day(ms) === day(now - 24 * 60 * 60_000)) return `yesterday ${hhmm(ms)}`
-  if (day(ms) === day(now + 24 * 60 * 60_000)) return `tomorrow ${hhmm(ms)}`
-  const md = `${MONTHS[d.getMonth()]} ${d.getDate()}`
-  return d.getFullYear() === new Date(now).getFullYear() ? `${DAYS[d.getDay()]} ${md} ${hhmm(ms)}` : `${md} ${d.getFullYear()} ${hhmm(ms)}`
+  const s = t()
+  if (day(ms) === day(now)) return `${s.today} ${hhmm(ms)}`
+  if (day(ms) === day(now - 24 * 60 * 60_000)) return `${s.yesterday} ${hhmm(ms)}`
+  if (day(ms) === day(now + 24 * 60 * 60_000)) return `${s.tomorrow} ${hhmm(ms)}`
+  return s.date(d, d.getFullYear() === new Date(now).getFullYear(), hhmm(ms), s.days, s.monthNames)
 }
 
 // When the last message was, or null if under an hour ago (or unknown).
@@ -302,7 +473,7 @@ function idleView($: EngineInterface, e: RenderInput<'AbovePrompt'>, now: number
   return (
     <Box>
       <Box key="idle-hover">
-        {reveal($, e, idlePinned)(<Text dimColor>last message {whenText(at, now)} · </Text>)}
+        {reveal($, e, idlePinned)(<Text dimColor>{t().lastMessage} {whenText(at, now)} · </Text>)}
         <Button key="idle" plain dimColor label={`💤 ${idleText(now - at)}`} onPress={() => toggleIdlePin($)} />
       </Box>
       <Text dimColor> · </Text>
@@ -364,7 +535,6 @@ async function stillAsShown($: EngineInterface, was: GitInfo): Promise<GitInfo |
   return now
 }
 
-const CHANGED = 'git: the repo changed since the band was drawn. Check it and press again.'
 
 // The «Pull» button: fast-forward only, to the upstream commit the band showed.
 // If anything local is in the way, git refuses.
@@ -373,12 +543,12 @@ async function pull($: EngineInterface) {
   const g = was ? await stillAsShown($, was) : null
   if (!g || !canPull(g) || !g.upstreamHead) {
     await refresh($)
-    $.ui.toast(CHANGED)
+    $.ui.toast(t().changed)
     return
   }
   const ok = (await git($, ['merge', '--ff-only', '--quiet', g.upstreamHead], 15_000)) !== null
   await refresh($)
-  $.ui.toast(ok ? `git: pulled ${g.behind} commit(s) into ${g.branch}` : 'git: could not fast-forward without touching local changes. Ask Claude to sort it out.')
+  $.ui.toast(ok ? t().pulled(g.behind, g.branch) : t().pullFailed)
 }
 
 // The «Push» button publishes, so it takes two clicks, and the second one pushes
@@ -418,12 +588,12 @@ async function push($: EngineInterface) {
   const args = g && canPush(g) ? await pushArgs($, g) : null
   if (!g || !args) {
     await refresh($)
-    $.ui.toast(g ? 'git: this branch needs a push the band does not do. Ask Claude.' : CHANGED)
+    $.ui.toast(g ? t().pushUnsupported : t().changed)
     return
   }
   const ok = (await git($, args, 30_000)) !== null
   await refresh($)
-  $.ui.toast(ok ? `git: pushed ${g.ahead} commit(s) of ${g.branch}` : 'git: push failed (credentials, or the remote moved?). Ask Claude to look at it.')
+  $.ui.toast(ok ? t().pushed(g.ahead, g.branch) : t().pushFailed)
 }
 
 // --- Prompt cache -------------------------------------------------------------
@@ -538,7 +708,7 @@ function cacheView($: EngineInterface, e: RenderInput<'AbovePrompt'>, c: CacheIn
   return (
     <Box>
       <Box key="cache-hover">
-        {reveal($, e, cachePinned)(<Text dimColor>prompt cache (estimate) {left <= 0 ? `expired ${hhmm(exp)}` : `expires ${hhmm(exp)}`} · </Text>)}
+        {reveal($, e, cachePinned)(<Text dimColor>{t().cacheHover(left <= 0, hhmm(exp))} · </Text>)}
         {isLow ? <Text color="warning">⏳</Text> : null}
         {left <= 0 ? (
           <Button key="cache" plain onPress={() => toggleCachePin($)}>
@@ -658,10 +828,10 @@ function usageView($: EngineInterface, e: RenderInput<'AbovePrompt'>, s: UsageSn
   const resets = s.wins
     .map(w => usageWin(w, now))
     .filter(w => w.resetsAt != null)
-    .map(w => `${USAGE_KINDS[w.kind]} resets ${whenText(w.resetsAt as number, now)}`)
-  const age = now - s.at >= 60 * 60_000 ? `as of ${whenText(s.at, now)}` : now - s.at >= 5 * 60_000 ? `as of ${Math.floor((now - s.at) / 60_000)}m ago` : null
-  const waiting = s.wins.some(w => usageWin(w, now).pct == null) ? ['a window reset: waiting for the next response'] : []
-  const detail = ['plan usage', ...resets, ...waiting, ...(age ? [age] : [])].join(' · ')
+    .map(w => t().resets(USAGE_KINDS[w.kind] ?? w.kind, whenText(w.resetsAt as number, now)))
+  const age = now - s.at >= 60 * 60_000 ? t().asOf(whenText(s.at, now)) : now - s.at >= 5 * 60_000 ? t().asOfMinutes(Math.floor((now - s.at) / 60_000)) : null
+  const waiting = s.wins.some(w => usageWin(w, now).pct == null) ? [t().waiting] : []
+  const detail = [t().planUsage, ...resets, ...waiting, ...(age ? [age] : [])].join(' · ')
   return (
     <Box key="usage-hover" flexShrink={0}>
       <Text> </Text>
@@ -685,19 +855,20 @@ async function drawBand($: EngineInterface, e: RenderInput<'AbovePrompt'>) {
     <Box flexShrink={0}>
       {e.props.isWorking ? null : idleView($, e, now)}
       {cacheView($, e, await currentCache($), now)}
-      {pct == null ? null : tip($, e, 'ctx', 'context used', 'left', true, (
+      {pct == null ? null : tip($, e, 'ctx', t().contextUsed, 'left', true, (
         <Text color={ctxColor(pct)} dimColor={ctxColor(pct) === undefined}>
           ctx {pct}%
         </Text>
       ))}
       {usageView($, e, await currentUsage($, now), now)}
+      {langView($, e)}
     </Box>
   )
 
   if (raw === 'nogit') {
     return (
       <Box flexGrow={1} justifyContent="space-between">
-        <Text dimColor>⎇ no git</Text>
+        <Text dimColor>⎇ {t().noGit}</Text>
         {right}
       </Box>
     )
@@ -745,19 +916,19 @@ function gitParts($: EngineInterface, e: RenderInput, g: GitInfo, now: number, w
   const baseName = g.base?.replace(/^origin\//, '') ?? 'main'
 
   const sync = !g.hasRemote ? (
-    <Text color="warning"> no remote</Text>
+    <Text color="warning"> {t().noRemote}</Text>
   ) : g.unknown ? (
-    tip($, e, 'sync', 'could not read ahead/behind', 'right', withButtons, <Text color="warning"> ?</Text>)
+    tip($, e, 'sync', t().unreadable, 'right', withButtons, <Text color="warning"> ?</Text>)
   ) : !g.upstream && g.ahead ? (
-    <Text color="error"> ↑{g.ahead} no upstream</Text>
+    <Text color="error"> ↑{g.ahead} {t().noUpstream}</Text>
   ) : !g.upstream ? (
-    <Text dimColor> no upstream</Text>
+    <Text dimColor> {t().noUpstream}</Text>
   ) : g.ahead === 0 && g.behind === 0 ? (
-    tip($, e, 'sync', `up to date with ${g.upstream}`, 'right', withButtons, <Text color="success"> ✓</Text>)
+    tip($, e, 'sync', t().upToDate(g.upstream), 'right', withButtons, <Text color="success"> ✓</Text>)
   ) : (
     <Box>
-      {g.behind ? tip($, e, 'behind', `${g.behind} commits to pull`, 'right', withButtons, <Text color="warning"> ↓{g.behind}</Text>) : null}
-      {g.ahead ? tip($, e, 'ahead', `${g.ahead} commits not pushed`, 'right', withButtons, <Text color="error"> ↑{g.ahead}</Text>) : null}
+      {g.behind ? tip($, e, 'behind', t().toPull(g.behind), 'right', withButtons, <Text color="warning"> ↓{g.behind}</Text>) : null}
+      {g.ahead ? tip($, e, 'ahead', t().notPushed(g.ahead), 'right', withButtons, <Text color="error"> ↑{g.ahead}</Text>) : null}
     </Box>
   )
 
@@ -774,15 +945,15 @@ function gitParts($: EngineInterface, e: RenderInput, g: GitInfo, now: number, w
   return (
     <Box {...fit}>
       <Box {...keep}>
-        {tip($, e, 'branch', 'current branch', 'right', withButtons, (
+        {tip($, e, 'branch', t().currentBranch, 'right', withButtons, (
           <Box>
             <Text dimColor>⎇ </Text>
             <Text weight="semibold">{shortBranch(g.branch)}</Text>
           </Box>
         ))}
         {sync}
-        {!isMain && g.base && g.baseBehind ? <Text color="warning"> · ↓{g.baseBehind} from {baseName}</Text> : null}
-        {g.dirty ? tip($, e, 'dirty', 'uncommitted files', 'right', withButtons, <Text dimColor> · ●{g.dirty}</Text>) : null}
+        {!isMain && g.base && g.baseBehind ? <Text color="warning"> · ↓{g.baseBehind} {t().fromBase(baseName)}</Text> : null}
+        {g.dirty ? tip($, e, 'dirty', t().uncommitted, 'right', withButtons, <Text dimColor> · ●{g.dirty}</Text>) : null}
         {elsewhere ? <Text color="error"> · </Text> : null}
         {elsewhere && withButtons ? (
           <Box key="elsewhere-hover">
@@ -794,19 +965,19 @@ function gitParts($: EngineInterface, e: RenderInput, g: GitInfo, now: number, w
         ) : elsewhere ? (
           <Text color="error">{elsewhere}</Text>
         ) : null}
-        {g.stash ? tip($, e, 'stash', stashOld ? 'stash entries, one over a day old' : 'stash entries', 'right', withButtons, <Text color={stashOld ? 'error' : undefined} dimColor={!stashOld}>{` · 📦${g.stash}`}</Text>) : null}
+        {g.stash ? tip($, e, 'stash', stashOld ? t().stashOld : t().stash, 'right', withButtons, <Text color={stashOld ? 'error' : undefined} dimColor={!stashOld}>{` · 📦${g.stash}`}</Text>) : null}
       </Box>
       {!g.hasRemote ? null : g.fetchFailed ? (
-        <Text color="error" wrap="truncate-end"> · ↻ failed</Text>
+        <Text color="error" wrap="truncate-end"> · ↻ {t().fetchFailed}</Text>
       ) : g.fetchedAt ? (
         <Text dimColor wrap="truncate-end"> · ↻ {ago(g.fetchedAt, now)}</Text>
       ) : null}
       <Box {...keep}>
         {showPull ? <Text> </Text> : null}
-        {showPull ? <Button key="pull" label="⬇ Pull" variant="primary" onPress={() => pull($)} /> : null}
+        {showPull ? <Button key="pull" label={t().pull} variant="primary" onPress={() => pull($)} /> : null}
         {showPush ? <Text> </Text> : null}
         {showPush ? (
-          <Button key="push" label={pushConfirming ? `⬆ push ${g.ahead}?` : '⬆ Push'} variant={pushConfirming ? 'primary' : undefined} onPress={() => push($)} />
+          <Button key="push" label={pushConfirming ? t().pushConfirm(g.ahead) : t().push} variant={pushConfirming ? 'primary' : undefined} onPress={() => push($)} />
         ) : null}
       </Box>
     </Box>
@@ -839,11 +1010,11 @@ async function questionLine($: EngineInterface, e: RenderInput) {
       ) : null}
       {!c ? null : left <= 0 ? (
         <Text color={c.tokens >= COST_HIGH ? 'error' : undefined} dimColor={c.tokens < COST_HIGH}>
-          {` · cache expired ${hhmm(exp)} ${costOf(c.tokens)}`}
+          {` · ${t().cacheExpiredLine(hhmm(exp), costOf(c.tokens))}`}
         </Text>
       ) : (
         <Text color={left <= c.ttlMs / 6 ? 'warning' : undefined} dimColor={left > c.ttlMs / 6}>
-          {` · cache ${Math.ceil(left / 60_000)}m (expires ${hhmm(exp)})`}
+          {` · ${t().cacheLine(Math.ceil(left / 60_000), hhmm(exp))}`}
         </Text>
       )}
     </Box>
@@ -853,6 +1024,7 @@ async function questionLine($: EngineInterface, e: RenderInput) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    await loadLang($)
     await refresh($)
     ensureTimers($)
     return started
@@ -890,6 +1062,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
     const question = await next(e)
     try {
+      await loadLang($)
       const line = await questionLine($, e)
       if (!line) return question
       const { Box } = $.ui.resolve(e)
@@ -911,6 +1084,7 @@ export const register: Register = on => {
     // Timers are armed from the render too: after a reload the state survives but
     // the timers do not, and no other event may come for a while.
     ensureTimers($)
+    await loadLang($)
     if (!kicked && (await read($, info)) == null) {
       kicked = true
       refresh($).then(() => $.ui.invalidate('ui.render'))
@@ -939,7 +1113,7 @@ export const register: Register = on => {
       const { Box, Text } = $.ui.resolve(e)
       return (
         <Box>
-          <Text color="error">⎇ git-band: could not draw (details in claude --debug)</Text>
+          <Text color="error">⎇ git-band: {t().drawFailed}</Text>
         </Box>
       )
     }

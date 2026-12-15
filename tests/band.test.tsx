@@ -367,3 +367,41 @@ test('plan usage: an older reading never overwrites a newer one in the store', a
   expect((store['git-band.usage'] as { wins: { pct: number }[] }).wins[0]?.pct).toBe(40)
   await ui.unmount()
 })
+
+test('language: follows the system locale until one is picked', async ($, on) => {
+  world(on, MAIN_BEHIND, {}, [], 0, { LANG: 'es_AR.UTF-8' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'pull' }))?.text).toBe('⬇ Bajar')
+  expect(await ui.find({ type: 'Text', text: /commits para bajar/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('language: ⚙ opens the languages, a pick switches the band and is stored', async ($, on) => {
+  world(on, MAIN_BEHIND)
+  const store: Record<string, unknown> = {}
+  on('store.get', async (_$, e) => ({ value: store[e.key] }))
+  on('store.set', async (_$, e) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ key: 'pull' }))?.text).toBe('⬇ Pull')
+  expect(await ui.find({ key: 'lang-es' })).toBeUndefined()
+  await ui.press({ key: 'lang' })
+  await ui.press({ key: 'lang-es' })
+  expect(store['git-band.lang']).toBe('es')
+  expect((await ui.find({ key: 'pull' }))?.text).toBe('⬇ Bajar')
+  expect(await ui.find({ key: 'lang-es' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('language: a stored pick wins over the locale', async ($, on) => {
+  world(on, MAIN_BEHIND, {}, [], 0, { LANG: 'es_ES.UTF-8' })
+  mock.store(on, { 'git-band.lang': 'en' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'pull' }))?.text).toBe('⬇ Pull')
+  await ui.unmount()
+})

@@ -103,10 +103,13 @@ On the right, the session:
 | `ctx 31%` | context used (yellow from 70 %, red from 85 %) |
 | `5h 12% ↺16:40` | **plan usage, 5-hour window**, and the time it resets (yellow from 70 %, red from 90 %) |
 | `7d 21%` | plan usage, weekly window. Hover for when each window resets and how old the reading is |
+| `⚙` | settings: a click opens the language picker (English, Español) |
 
 Plan usage only exists on a Claude subscription (Pro, Max, Team, Enterprise); with an API key there is nothing to show and the band leaves it out. The figure is the account's, so the latest reading is shared by every session: a chat you just opened shows the last known value until its own first response. A window whose reset time has passed shows `—` until the next response brings a new figure (another session may already have used part of it). If several sessions write a reading, the newest window and, within a window, the highest figure win.
 
 On the desktop app, hover over any sign to see what it is; a click pins the details of `💤`, `cache` and `⚠`. In the terminal, hover is not reliable and the details are shown inline where there is room.
+
+**Language.** The band speaks English or Spanish. It follows your system locale (`LANG`) until you pick one with `⚙`; the pick is remembered for every session.
 
 When Claude asks you a question (the `AskUserQuestion` card), the same line, without buttons, goes on top of the card so it is not hidden.
 
@@ -127,7 +130,7 @@ When Claude asks you a question (the `AskUserQuestion` card), the same line, wit
 
 ## Versions
 
-- **1.0.1** (2026-12-14): safer buttons (Push names one branch and the commit the band showed, never forced; Pull fast-forwards to the commit it showed; both do nothing if the repo changed), `?` instead of ✓ when git cannot read ahead/behind, `5h —` after a window resets until a new reading arrives, clearer README.
+- **1.1.0** (2026-12-14): `⚙` with a language picker (English, Español; follows the system locale until you pick). Safer buttons (Push names one branch and the commit the band showed, never forced; Pull fast-forwards to the commit it showed; both do nothing if the repo changed), `?` instead of ✓ when git cannot read ahead/behind, `5h —` after a window resets until a new reading arrives, clearer README.
 - **1.0.0** (2026-12-14): first public release.
 
 ## Feedback
