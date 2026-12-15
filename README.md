@@ -85,6 +85,8 @@ Don't install it both ways: two plugins with the same name override each other a
 
 ## How it works
 
+The long version, with how to build your own status line: [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/).
+
 - Every minute (and at the end of every turn) it runs a handful of read-only `git` commands in the session's folder. It runs `git fetch` only if the last one is more than 15 minutes old. It never pulls, pushes, merges or stashes unless you press a button.
 - Plan usage and context come from the session's own usage figures (`rateLimits` and `context`), the same that feed `/usage` and the status line.
 - The prompt-cache countdown follows each main-thread request. It assumes a 1-hour TTL and notices on its own when the cache behaves like a 5-minute one (shown as `(5m)`).
@@ -103,6 +105,6 @@ The tests mock git, the clock and the session usage (`tests/band.test.tsx`). `.c
 
 ## More
 
-A guide to the Claude Code status line and plan usage: [tools.webstarted.com](https://tools.webstarted.com/).
+How it works, and how to build your own status line with plan usage: [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/).
 
 Made by [Webstarted](https://tools.webstarted.com/). MIT license.
