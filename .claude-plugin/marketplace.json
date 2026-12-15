@@ -1,0 +1,11 @@
+{
+  "name": "git-band",
+  "owner": { "name": "Webstarted", "url": "https://tools.webstarted.com/" },
+  "plugins": [
+    {
+      "name": "git-band",
+      "source": "./",
+      "description": "Git status, context %, plan usage (5h · 7d) and prompt-cache countdown in a band above the Claude Code prompt."
+    }
+  ]
+}
