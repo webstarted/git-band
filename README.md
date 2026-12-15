@@ -2,6 +2,9 @@
 
 **Your Claude Code plan usage (5-hour and weekly %), context %, prompt-cache countdown and git status, in one band above the prompt.**
 
+> [!WARNING]
+> 🚧 **Under construction.** git-band is new and changing fast: signs, colors and behavior may change from one version to the next, and something may break. Keep it updated (see [Update to a new version](#update-to-a-new-version)) and tell us what you find in [Issues](https://github.com/webstarted/git-band/issues).
+
 Claude no longer shows the 5-hour usage bar in its usage panel. git-band puts it back, right where you type, together with the things you check before every message: which branch you are on, whether anything is unpushed, how full the context is and whether the prompt cache is still warm.
 
 ```
@@ -10,6 +13,66 @@ Claude no longer shows the 5-hour usage bar in its usage panel. git-band puts it
 ```
 
 It reads plan usage from the rate-limit figures Claude Code receives with every response: **the band makes no model calls of its own, needs no credentials and spends no tokens.** It works in the terminal and in the Claude desktop app (Code tab).
+
+Made by [Webstarted](https://webstarted.com/). More free tools for Claude Code at [tools.webstarted.com](https://tools.webstarted.com/).
+
+## Install
+
+You need a recent Claude Code with plugin hooks modules ("mods"); git-band is tested on 2.1.346. Check yours with `claude --version` and update it with `claude update`.
+
+### In the terminal
+
+At the Claude Code prompt:
+
+```
+/plugin marketplace add webstarted/git-band
+/plugin install git-band@git-band
+/reload-plugins
+```
+
+Or from a shell, in one line:
+
+```bash
+claude plugin install git-band --marketplace webstarted/git-band
+```
+
+The band shows up above the prompt after `/reload-plugins`, or in your next session.
+
+### In the Claude desktop app
+
+Pick one of these, not both:
+
+- **With commands (recommended):** in a session of the **Code** tab, type the same three `/plugin` lines above. Plugins installed this way are shared with the terminal, and updating them is one command.
+- **With the zip:** download `git-band-<version>.zip` from the [latest release](https://github.com/webstarted/git-band/releases/latest) and upload it in claude.ai → **Customize → Plugins**. The desktop app picks it up in new sessions.
+
+Two copies with the same name override each other and neither shows, so if you switch from one way to the other, remove the first one.
+
+## Update to a new version
+
+New versions are listed in [Releases](https://github.com/webstarted/git-band/releases) and in [Versions](#versions) below.
+
+**Installed with commands** (terminal or Code tab):
+
+```
+/plugin marketplace update git-band
+/plugin update git-band@git-band
+/reload-plugins
+```
+
+From a shell: `claude plugin marketplace update git-band && claude plugin update git-band@git-band`, then `/reload-plugins` in any open session (or start a new one).
+
+**Installed with the zip:** download the new `git-band-<version>.zip` from the [latest release](https://github.com/webstarted/git-band/releases/latest). In claude.ai → **Customize → Plugins**, remove the old git-band and upload the new zip. New sessions in the desktop app get it.
+
+**Which version do I have?** `claude plugin list` shows it under `git-band@git-band`.
+
+### Remove
+
+```
+/plugin uninstall git-band@git-band
+/plugin marketplace remove git-band
+```
+
+If you installed the zip, remove it in claude.ai → **Customize → Plugins**.
 
 ## What each sign means
 
@@ -35,7 +98,7 @@ On the right, the session:
 
 | Sign | Meaning |
 |---|---|
-| `💤 3d` | time since the last message of this chat, shown when it was over an hour ago (opening an old chat, you know at a glance whether it is from today or from last month). Hover for the date |
+| `💤 3d` | time since the last message of this chat, shown when it was over an hour ago (open an old chat and you know at a glance whether it is from today or from last month). Hover for the date |
 | `cache 42m` | estimated minutes until the prompt cache expires. `⏳` in its last sixth. Once expired, `cache 0m $` / `$$` / `$$$` tells you how expensive the next message will be, because it re-sends the whole context (`$$` and up in red). Hover for the exact time |
 | `ctx 31%` | context used (yellow from 70 %, red from 85 %) |
 | `5h 12% ↺16:40` | **plan usage, 5-hour window**, and the time it resets (yellow from 70 %, red from 90 %) |
@@ -47,52 +110,29 @@ On the desktop app, hover over any sign to see what it is; a click pins the deta
 
 When Claude asks you a question (the `AskUserQuestion` card), the same line, without buttons, goes on top of the card so it is not hidden.
 
-## Install
-
-Requires a recent Claude Code with plugin hooks modules ("mods"); tested on 2.1.346. Check yours with `claude --version` and update with `claude update`.
-
-### Terminal
-
-At the Claude Code prompt:
-
-```
-/plugin marketplace add webstarted/git-band
-/plugin install git-band@git-band
-```
-
-Or in one line, from a shell:
-
-```bash
-claude plugin install git-band --marketplace webstarted/git-band
-```
-
-The band appears after `/reload-plugins` (or in the next session).
-
-### Claude desktop app
-
-Either of these:
-
-- **Same commands:** in a Code-tab session, type the two `/plugin` lines above. Plugins installed this way are shared with the terminal.
-- **Upload the zip:** download the `git-band-<version>.zip` from the [latest release](https://github.com/webstarted/git-band/releases/latest) and upload it in claude.ai → **Customize → Plugins**. The desktop app picks it up in new sessions.
-
-Don't install it both ways: two plugins with the same name override each other and neither shows.
-
-### Update and remove
-
-```
-/plugin marketplace update git-band
-/plugin uninstall git-band@git-band
-```
-
 ## How it works
-
-The long version, with how to build your own status line: [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/).
 
 - Every minute (and at the end of every turn) it runs a handful of read-only `git` commands in the session's folder (with `core.fsmonitor` off). If the last `git fetch` is more than 15 minutes old it runs one, which contacts your remote with your usual git credentials. It never pulls, pushes, merges or stashes unless you press a button.
 - Plan usage and context come from the session's own usage figures (`rateLimits` and `context`), the ones Claude Code also hands to status lines.
 - The prompt-cache countdown is an estimate: it follows each main-thread request, assumes a 1-hour TTL and notices on its own when the cache behaves like a 5-minute one (shown as `(5m)`).
 - `💤` reads the modification time of the chat's transcript (`~/.claude/projects/…`, or `$CLAUDE_CONFIG_DIR/projects/…`).
 - Apart from `git fetch` and the buttons, it sends nothing anywhere. It keeps two small values in the plugin's local store: the latest plan-usage reading and the cache time per session (two days).
+
+## Learn more
+
+- [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/): how the status line works and how to build your own with plan usage.
+- [Claude usage limits explained](https://tools.webstarted.com/blog/claude-usage-limits-explained/): the 5-hour and weekly windows, and what counts against them.
+- [tools.webstarted.com](https://tools.webstarted.com/): free tools from Webstarted.
+- [webstarted.com](https://webstarted.com/): who we are.
+
+## Versions
+
+- **1.0.1** (2026-12-14): safer buttons (Push names one branch and the commit the band showed, never forced; Pull fast-forwards to the commit it showed; both do nothing if the repo changed), `?` instead of ✓ when git cannot read ahead/behind, `5h —` after a window resets until a new reading arrives, clearer README.
+- **1.0.0** (2026-12-14): first public release.
+
+## Feedback
+
+Bugs, ideas and questions: [open an issue](https://github.com/webstarted/git-band/issues). It is under construction, so reports are very welcome.
 
 ## Develop
 
@@ -104,8 +144,6 @@ claude --plugin-dir .
 
 The tests mock git, the clock and the session usage (`tests/band.test.tsx`). `.claude-plugin/types/` and `tsconfig.json` are generated by Claude Code when the plugin loads.
 
-## More
+## License
 
-How it works, and how to build your own status line with plan usage: [Claude Code status line guide](https://tools.webstarted.com/blog/claude-code-statusline/).
-
-Made by [Webstarted](https://tools.webstarted.com/). MIT license.
+MIT. Made by [Webstarted](https://webstarted.com/).

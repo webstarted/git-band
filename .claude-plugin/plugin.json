@@ -4,7 +4,7 @@
   "description": "A band above the Claude Code prompt: git status, context %, plan usage (5h · 7d with reset time), prompt-cache countdown and time since the last message.",
   "author": {
     "name": "Webstarted",
-    "url": "https://tools.webstarted.com/"
+    "url": "https://webstarted.com/"
   },
   "homepage": "https://github.com/webstarted/git-band",
   "repository": "https://github.com/webstarted/git-band",
